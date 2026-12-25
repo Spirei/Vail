@@ -1,5 +1,39 @@
 import SwiftUI
 
+// Resolve icons serially, off the main actor. Only the flattened Retina
+// thumbnail crosses the actor boundary, never an application's full NSImage.
+private actor RowIcons {
+    static let shared = RowIcons()
+    private let cache = NSCache<NSString, CGImage>()
+
+    private init() {
+        cache.countLimit = 48
+        cache.totalCostLimit = 1_572_864
+    }
+
+    func thumbnail(for path: String) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        let key = path as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        return autoreleasepool {
+            let icon = NSWorkspace.shared.icon(forFile: path)
+            let side = 84
+            let bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            var proposed = bounds
+            guard !Task.isCancelled,
+                  let source = icon.cgImage(forProposedRect: &proposed, context: nil, hints: nil),
+                  let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                          bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.interpolationQuality = .high
+            context.draw(source, in: bounds)
+            guard let image = context.makeImage() else { return nil }
+            cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+            return image
+        }
+    }
+}
+
 struct AppRow: View {
     @Environment(\.palette) private var palette
     let app: TargetApp
@@ -12,7 +46,7 @@ struct AppRow: View {
     let action: () -> Void
     let star: () -> Void
     @State private var hover = false
-    @State private var icon: NSImage?
+    @State private var icon: CGImage?
 
     private var title: String {
         limited ? "允许联网" : "禁止联网"
@@ -20,15 +54,19 @@ struct AppRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Group {
+            ZStack {
                 if let icon {
-                    Image(nsImage: icon).resizable().interpolation(.high)
+                    Image(decorative: icon, scale: 2).resizable().interpolation(.high)
                 } else {
                     Image(systemName: "app").resizable().foregroundStyle(.tertiary)
                 }
             }
             .frame(width: 42, height: 42)
-            .task(id: app.id) { icon = NSWorkspace.shared.icon(forFile: app.id) }
+            .task(id: app.id) {
+                guard let image = await RowIcons.shared.thumbnail(for: app.id), !Task.isCancelled else { return }
+                icon = image
+            }
+            .onDisappear { icon = nil }
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(app.name).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.middle)
@@ -65,8 +103,8 @@ struct AppRow: View {
                         Text(title)
                     }
                     .font(.system(size: 12, weight: .medium)).frame(width: 102, height: 30)
-                    .background(limited ? palette.stroke.opacity(0.16) : Color.primary.opacity(0.065), in: .capsule)
-                    .foregroundStyle(limited ? palette.ink : .primary)
+                    .background(limited ? palette.stroke.opacity(Palette.buttonOpacity) : Color.primary.opacity(0.065), in: .capsule)
+                    .foregroundStyle(limited ? palette.buttonInk : .primary)
                     .contentShape(.capsule)
                 }.buttonStyle(.plain).disabled(working != nil).accessibilityLabel("\(app.name)，\(title)")
             }
@@ -102,8 +140,6 @@ struct Preferences: View {
                                 .foregroundStyle(style == icon ? palette.ink : .secondary)
                         }
                         .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 10)
-                        .background(style == icon ? palette.stroke.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
-                        .overlay { if style == icon { RoundedRectangle(cornerRadius: 14).stroke(palette.stroke, lineWidth: 1.5) } }
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(icon == style ? .isSelected : [])
                 }
@@ -119,7 +155,7 @@ struct Preferences: View {
                     Text("「禁止联网」会启动或重启应用，限制主进程及继承限制的子进程直接联网。独立插件和系统代发的请求仍可能联网。")
                     Text("要恢复联网，点「允许联网」，或完全退出目标应用后从访达打开。仅关闭 Vail 不会解除限制。")
                     #endif
-                    Text("图标用于窗口和运行时的程序坞。访达保留「琥珀」。")
+                    Text("默认图标为「断网」。切换图标会更新窗口和运行时的程序坞，访达始终使用默认图标。")
                 }
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 6)

@@ -13,14 +13,15 @@ struct Documentation {
             .compactMap { TargetApp(URL(fileURLWithPath: "/System/Applications/" + $0 + ".app")) }
         guard apps.count >= 5 else { throw VailError("Insufficient built-in applications for preview.") }
         let store = AppStore(preview: apps, limitedApp: apps[0], preferences: prefs)
-        let accent = "#E87535"
+        let accent = "#E33B0A"
         prefs.set(AccentChoice.custom.rawValue, forKey: "accentChoice")
         prefs.set(accent, forKey: "accentHex")
-        let home = MainView(store: store, icon: .constant(.amber))
+        let home = MainView(store: store, icon: .constant(.offline))
             .defaultAppStorage(prefs).frame(width: 570, height: CGFloat(64 * apps.count + 176))
         try capture(home, scheme: .light, to: output.appendingPathComponent("apps.png"))
+        try capture(home, scheme: .dark, to: output.appendingPathComponent("apps-dark.png"))
         let palette = Palette(choice: .custom, hex: accent, scheme: .dark)
-        let settings = Preferences(icon: .constant(.amber), choice: .constant(.custom), savedHex: .constant(accent))
+        let settings = Preferences(icon: .constant(.offline), choice: .constant(.custom), savedHex: .constant(accent))
             .environment(\.palette, palette).tint(palette.stroke)
         try capture(settings, scheme: .dark, to: output.appendingPathComponent("appearance.png"))
     }

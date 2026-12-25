@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-source_icon=Design/图标/琥珀.png
+source_icon=Design/图标/断网.png
 output=.build/Vail.iconset
 mkdir -p "$output" Resources
 for size in 16 32 128 256 512; do

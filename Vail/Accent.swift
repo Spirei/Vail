@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RGB: Equatable {
     let value: Int
+    private init(value: Int) { self.value = value }
 
     init?(_ raw: String) {
         var digits = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,17 +44,46 @@ struct RGB: Equatable {
         return 0.2126 * linear(value >> 16) + 0.7152 * linear(value >> 8) + 0.0722 * linear(value)
     }
 
-    // Adapt text only. The stored value, picker and clipboard keep the exact sRGB colour.
-    func readable(dark: Bool) -> RGB {
-        let goal = dark ? NSColor.white : NSColor.black
-        var result = self
-        for step in 1...20 {
-            if dark ? result.luminance >= 0.36 : result.luminance <= 0.135 { break }
-            guard let tint = native.blended(withFraction: CGFloat(step) / 20, of: goal),
-                  let next = RGB(tint) else { break }
-            result = next
+    private func mapChannels(_ transform: (Double) -> Double) -> RGB {
+        func byte(_ shift: Int) -> Int {
+            Int(min(255, max(0, transform(Double((value >> shift) & 255)))).rounded())
         }
-        return result
+        return RGB(value: byte(16) << 16 | byte(8) << 8 | byte(0))
+    }
+
+    func overlay(_ tint: RGB, opacity: Double) -> RGB {
+        func byte(_ shift: Int) -> Int {
+            let base = Double((value >> shift) & 255)
+            let top = Double((tint.value >> shift) & 255)
+            return Int((base + (top - base) * opacity).rounded())
+        }
+        return RGB(value: byte(16) << 16 | byte(8) << 8 | byte(0))
+    }
+
+    // Keep the hue and saturation as we adjust brightness. Only reduce
+    // saturation when even the brightest version is too dark to read.
+    func readable(on background: RGB, dark: Bool) -> RGB {
+        let level = background.luminance + 0.05
+        let threshold = (dark ? level * 4.5 : level / 4.5) - 0.05
+        func meetsTarget(_ sample: RGB) -> Bool {
+            dark ? sample.luminance >= threshold : sample.luminance <= threshold
+        }
+        if meetsTarget(self) { return self }
+        let peak = max(value >> 16, (value >> 8) & 255, value & 255)
+        let scale = dark && peak > 0 ? 255 / Double(peak) : 0
+        let brightest = mapChannels { $0 * scale }
+        let needsLighter = dark && !meetsTarget(brightest)
+        let base = needsLighter ? brightest : self
+        var best = needsLighter ? RGB(value: 0xFFFFFF) : brightest
+        var low = 0.0, high = 1.0
+        for _ in 0..<9 {
+            let t = (low + high) / 2
+            let sample = base.mapChannels { channel in
+                channel + ((needsLighter ? 255 : channel * scale) - channel) * t
+            }
+            if meetsTarget(sample) { high = t; best = sample } else { low = t }
+        }
+        return best
     }
 }
 
@@ -93,17 +123,27 @@ enum AccentChoice: String, CaseIterable, Identifiable {
 }
 
 struct Palette {
+    static let buttonOpacity = 0.12
     let swatch: Color
     let ink: Color
+    let buttonInk: Color
     let stroke: Color
     init(choice: AccentChoice, hex: String, scheme: ColorScheme) {
         let base = choice.native(hex)
-        let rgb = RGB(base)
         let dark = scheme == .dark
         swatch = Color(nsColor: base)
-        ink = rgb.map { Color(nsColor: $0.readable(dark: dark).native) } ?? .primary
-        let needsContrast = rgb.map { dark ? $0.luminance < 0.08 : $0.luminance > 0.70 } ?? false
+        guard let rgb = RGB(base) else {
+            ink = .primary; buttonInk = .primary; stroke = swatch
+            return
+        }
+        // Use the hovered row for both states so the colour stays still.
+        let row = RGB(dark ? "#28292B" : "#F5F5F5")!
+        let text = rgb.readable(on: row, dark: dark)
+        ink = Color(nsColor: text.native)
+        let needsContrast = dark ? rgb.luminance < 0.08 : rgb.luminance > 0.70
         stroke = needsContrast ? ink : swatch
+        let fill = row.overlay(needsContrast ? text : rgb, opacity: Self.buttonOpacity)
+        buttonInk = Color(nsColor: rgb.readable(on: fill, dark: dark).native)
     }
 }
 
@@ -125,7 +165,7 @@ struct AccentSettings: View {
     @State private var draft = ""
     @State private var copied = false
     @State private var sampler: NSColorSampler?
-    @FocusState private var editing: Bool
+    @State private var editing = false
 
     private var valid: RGB? { RGB(draft) }
 
@@ -166,41 +206,36 @@ struct AccentSettings: View {
     }
 
     private var customEditor: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 7) {
             ColorPicker("选择颜色", selection: Binding(
                 get: { Color(nsColor: AccentChoice.custom.native(savedHex)) },
                 set: { new in if let rgb = RGB(NSColor(new)) { apply(rgb) } }
             ), supportsOpacity: false)
                 .labelsHidden().frame(width: 15, height: 15).clipShape(Circle())
-                .overlay { Circle().fill(palette.swatch).overlay { Circle().stroke(.primary.opacity(0.12)) }.allowsHitTesting(false) }
-                .help("打开调色板").padding(.trailing, 3)
-            TextField("#RRGGBB", text: $draft)
-                .font(.system(size: 12, design: .monospaced)).textFieldStyle(.plain)
-                .frame(width: 64).focused($editing).accessibilityLabel("十六进制色号")
-                .foregroundStyle(valid == nil ? Color.red : .primary)
-                .help("输入或粘贴 HEX 色号，例如 #E87535")
+                .overlay {
+                    Circle().fill(palette.swatch).overlay {
+                        if copied {
+                            Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
+                                .foregroundStyle((valid?.luminance ?? 0) > 0.4 ? Color.black : Color.white)
+                        } else { Circle().stroke(.primary.opacity(0.12)) }
+                    }.allowsHitTesting(false)
+                }
+                .help("打开调色板，可从屏幕取色")
+            HexField(text: $draft, editing: $editing, color: NSColor(palette.stroke),
+                     onCopy: { raw in if let rgb = RGB(raw) { copied = rgb.copy(to: .general) } },
+                     onCancel: { draft = savedHex })
+                .frame(width: 59, height: 16)
+                .accessibilityAction(named: "复制色号", copyHex)
                 .onChange(of: draft) { _, value in
                     copied = false
                     if let rgb = RGB(value) { savedHex = rgb.hex }
                 }
-                .onSubmit { finishEditing() }
-                .onExitCommand { draft = savedHex; editing = false }
                 .onChange(of: editing) { _, focused in if !focused { finishEditing() } }
-            Button(action: copyHex) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 12)).frame(width: 20, height: 24)
-                    .foregroundStyle(copied ? palette.ink : .secondary)
-            }.disabled(valid == nil).help("复制色号").accessibilityLabel("复制色号")
-            Divider().frame(height: 12).padding(.horizontal, 1)
-            Button(action: sample) {
-                Image(systemName: "eyedropper").font(.system(size: 13)).frame(width: 20, height: 24)
-                    .foregroundStyle(.secondary)
-            }.disabled(sampler != nil).help("屏幕取色 · Esc 取消").accessibilityLabel("屏幕取色")
         }
-        .buttonStyle(.plain)
-        .padding(.leading, 9).padding(.trailing, 7).frame(height: 28)
-        .background(.primary.opacity(0.065), in: .capsule)
-        .overlay { Capsule().strokeBorder(editing ? palette.stroke.opacity(0.8) : .clear).allowsHitTesting(false) }
+        .padding(.leading, 7).padding(.trailing, 4).frame(height: 28)
+        .overlay {
+            Capsule().strokeBorder(editing ? palette.stroke.opacity(0.8) : .clear).allowsHitTesting(false)
+        }
         .contextMenu {
             Button("复制色号", action: copyHex).disabled(valid == nil)
             Button("粘贴色号") {
@@ -225,7 +260,8 @@ struct AccentSettings: View {
     }
 
     private func copyHex() {
-        if let rgb = valid { copied = rgb.copy(to: .general) }
+        guard let rgb = valid else { return }
+        copied = rgb.copy(to: .general)
     }
 
     private func sample() {
@@ -235,6 +271,95 @@ struct AccentSettings: View {
         picker.show { color in
             sampler = nil
             if let color, let rgb = RGB(color) { apply(rgb) }
+        }
+    }
+}
+
+// Keep edits and selection scoped to this field, never the shared window editor.
+private final class HexSelection: NSLayoutManager {
+    override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
+                                          forCharacterRange charRange: NSRange, color: NSColor) {
+        for index in 0..<rectCount {
+            let rect = rectArray[index]
+            NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+        }
+    }
+}
+
+private final class HexEditor: NSTextView {
+    var copyColor: ((String) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.clickCount == 2 else { super.mouseDown(with: event); return }
+        selectAll(nil)
+        copyColor?(string)
+    }
+}
+
+private final class HexCell: NSTextFieldCell {
+    let editor = HexEditor(usingTextLayoutManager: false)
+
+    override func fieldEditor(for controlView: NSView) -> NSTextView? {
+        editor
+    }
+}
+
+private struct HexField: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var editing: Bool
+    let color: NSColor
+    let onCopy: (String) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
+        let cell = HexCell(textCell: "")
+        cell.editor.isFieldEditor = true
+        cell.editor.textContainer?.replaceLayoutManager(HexSelection())
+        field.cell = cell
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBezeled = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        field.placeholderString = "#RRGGBB"
+        field.setAccessibilityLabel("十六进制色号")
+        field.toolTip = "单击编辑或粘贴，双击复制色号"
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+        field.textColor = RGB(text) == nil ? .systemRed : .labelColor
+        if let editor = (field.cell as? HexCell)?.editor {
+            editor.copyColor = onCopy
+            editor.selectedTextAttributes = [.backgroundColor: color.withAlphaComponent(0.4)]
+            editor.insertionPointColor = color
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: HexField
+        init(_ parent: HexField) { self.parent = parent }
+
+        func controlTextDidBeginEditing(_ notification: Notification) { parent.editing = true }
+        func controlTextDidChange(_ notification: Notification) {
+            if let field = notification.object as? NSTextField { parent.text = field.stringValue }
+        }
+        func controlTextDidEndEditing(_ notification: Notification) { parent.editing = false }
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+            control.abortEditing()
+            parent.onCancel()
+            parent.editing = false
+            return true
         }
     }
 }

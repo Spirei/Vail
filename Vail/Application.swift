@@ -7,8 +7,8 @@ struct TargetApp: Identifiable, Hashable, Sendable {
     let name: String
     let bundleID: String
     let isInputMethod: Bool
-    let aliases: [String]
-    var id: String { url.path }
+    let id: String
+    private let searchIndex: String
     var fileName: String { url.deletingPathExtension().lastPathComponent }
 
     init?(_ input: URL) {
@@ -23,6 +23,7 @@ struct TargetApp: Identifiable, Hashable, Sendable {
               bundle.bundleIdentifier != "local.spire.vail.firewall"
         else { return nil }
         self.url = url
+        self.id = url.path
         self.executable = executable
         self.bundleID = bundle.bundleIdentifier ?? ""
         isInputMethod = url.pathComponents.contains("Input Methods") ||
@@ -35,12 +36,22 @@ struct TargetApp: Identifiable, Hashable, Sendable {
         if bundleID == "com.tencent.inputmethod.wetype" {
             terms += ["微信输入法", "微信键盘", "WeType", "weixinshurufa", "wxsrf"]
         }
-        aliases = terms
+        terms += [name, url.deletingPathExtension().lastPathComponent, bundleID, id]
+        searchIndex = Self.normalized(terms.joined(separator: "\u{1f}"))
+    }
+
+    static func normalized(_ term: String) -> String {
+        term.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+            .precomposedStringWithCanonicalMapping
     }
 
     func matches(_ term: String) -> Bool {
-        let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty || ([name, fileName, bundleID, id] + aliases).contains { $0.localizedStandardContains(query) }
+        matches(normalized: Self.normalized(term))
+    }
+
+    func matches(normalized query: String) -> Bool {
+        query.isEmpty || searchIndex.range(of: query, options: .literal) != nil
     }
 
     @MainActor
@@ -68,6 +79,7 @@ struct TargetApp: Identifiable, Hashable, Sendable {
             guard let walker = fm.enumerator(at: location, includingPropertiesForKeys: [.isDirectoryKey],
                                              options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
             for case let url as URL in walker {
+                if Task.isCancelled { return [:] }
                 if url.pathExtension.lowercased() == "app" {
                     add(url)
                     walker.skipDescendants()
@@ -76,7 +88,10 @@ struct TargetApp: Identifiable, Hashable, Sendable {
                 }
             }
         }
-        for path in extras { add(URL(fileURLWithPath: path)) }
+        for path in extras where results[path] == nil {
+            if Task.isCancelled { return [:] }
+            add(URL(fileURLWithPath: path))
+        }
         return results
     }
 

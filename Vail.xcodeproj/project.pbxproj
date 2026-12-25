@@ -18,7 +18,6 @@
 		1F54394E9A85F6E0EC5B94DF /* InputSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52159CE44D629594D4872732 /* InputSwitch.swift */; };
 		25C0F89E0B65DD1580DD4F20 /* 朱砂.png in Resources */ = {isa = PBXBuildFile; fileRef = 33F336F502164FDD4B17B864 /* 朱砂.png */; };
 		284499825C30848DADBC992B /* Vail.icns in Resources */ = {isa = PBXBuildFile; fileRef = 4C0FF51A90397781ECBA35CC /* Vail.icns */; };
-		30C828916C0DE4FEB7380B28 /* 伏特.png in Resources */ = {isa = PBXBuildFile; fileRef = 407A13B1BFE25E77583E726A /* 伏特.png */; };
 		4553E1FC507FF01F20DF36FD /* VailFilter.systemextension in Embed System Extensions */ = {isa = PBXBuildFile; fileRef = BA85D86F78F9ECA86411245A /* VailFilter.systemextension */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		468497F12E55E0C2307F722C /* Accent.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDEE30C940BE88D5946F48AF /* Accent.swift */; };
 		5B2AA21EA6E935C661819CA3 /* Vail.swift in Sources */ = {isa = PBXBuildFile; fileRef = D178DD0F22716EB15D166919 /* Vail.swift */; };
@@ -30,15 +29,16 @@
 		8033C84190ECA9287C43E2EA /* InputSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52159CE44D629594D4872732 /* InputSwitch.swift */; };
 		8BE7177A7C8E39B29DC1351C /* FilterRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = A811ADD810194B1A6F6356FC /* FilterRules.swift */; };
 		92230D2753C7B20F899AEE65 /* OfflineLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74217EDD34E5BD2F7D0B5529 /* OfflineLauncher.swift */; };
+		966A1CCFDDEA640DC3B3B366 /* 断网.png in Resources */ = {isa = PBXBuildFile; fileRef = E985436600E856C5BD8796B9 /* 断网.png */; };
 		A38EE9D52F2B14506AA941B1 /* 琥珀.png in Resources */ = {isa = PBXBuildFile; fileRef = B05F83DE613E29BDBEEB93CF /* 琥珀.png */; };
 		AABD929A9DBDE5CD1784C59A /* Application.swift in Sources */ = {isa = PBXBuildFile; fileRef = 206B469644F5482B27530DBC /* Application.swift */; };
-		B0246335994E20C4BF2FC554 /* 伏特.png in Resources */ = {isa = PBXBuildFile; fileRef = 407A13B1BFE25E77583E726A /* 伏特.png */; };
 		C0A300F24745BBACA1376A40 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF8FF0C2237D640ED63778E9 /* AppStore.swift */; };
 		C699B18478F78E469D511E23 /* ProcessIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 190A8B006329EE55905F9943 /* ProcessIdentity.swift */; };
 		CF6D311B3D27C1BF5428DA68 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF8FF0C2237D640ED63778E9 /* AppStore.swift */; };
 		DA2AA7CA727BDA6525EF667D /* OfflineLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74217EDD34E5BD2F7D0B5529 /* OfflineLauncher.swift */; };
 		E432681B6AB732CBC4A333F6 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0553E69FE0287CD49DD7520E /* main.swift */; };
 		E4C17D2A8C87EF9B0C95C681 /* 蜜橘.png in Resources */ = {isa = PBXBuildFile; fileRef = B695AB490437BE9CBBC2A921 /* 蜜橘.png */; };
+		E5B9FB03857CC8C10C283DDB /* 断网.png in Resources */ = {isa = PBXBuildFile; fileRef = E985436600E856C5BD8796B9 /* 断网.png */; };
 		F53C1D535C41456E7F630D35 /* FilterRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = A811ADD810194B1A6F6356FC /* FilterRules.swift */; };
 		F6310BE5827B3038CD14D622 /* 蜜橘.png in Resources */ = {isa = PBXBuildFile; fileRef = B695AB490437BE9CBBC2A921 /* 蜜橘.png */; };
 		F87E1A7F5724AB98CC7A59BA /* Firewall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44F26A61E7F9617B3E4F3F99 /* Firewall.swift */; };
@@ -76,7 +76,6 @@
 		1B0830832E8CCA6D9889776D /* 星云.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "星云.png"; sourceTree = "<group>"; };
 		206B469644F5482B27530DBC /* Application.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Application.swift; sourceTree = "<group>"; };
 		33F336F502164FDD4B17B864 /* 朱砂.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "朱砂.png"; sourceTree = "<group>"; };
-		407A13B1BFE25E77583E726A /* 伏特.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "伏特.png"; sourceTree = "<group>"; };
 		416979CA5E5B4BD2604E6520 /* AppRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRow.swift; sourceTree = "<group>"; };
 		44F26A61E7F9617B3E4F3F99 /* Firewall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Firewall.swift; sourceTree = "<group>"; };
 		45F2A4A8C893577C5761F5D7 /* VailFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VailFilter.swift; sourceTree = "<group>"; };
@@ -90,6 +89,7 @@
 		BA85D86F78F9ECA86411245A /* VailFilter.systemextension */ = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = VailFilter.systemextension; sourceTree = BUILT_PRODUCTS_DIR; };
 		D178DD0F22716EB15D166919 /* Vail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vail.swift; sourceTree = "<group>"; };
 		DDEE30C940BE88D5946F48AF /* Accent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Accent.swift; sourceTree = "<group>"; };
+		E985436600E856C5BD8796B9 /* 断网.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "断网.png"; sourceTree = "<group>"; };
 		EB4F20B083AEC44853640AF3 /* Vail.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vail.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -150,7 +150,7 @@
 		AC81EF309937C13B67DA4D46 /* Icons */ = {
 			isa = PBXGroup;
 			children = (
-				407A13B1BFE25E77583E726A /* 伏特.png */,
+				E985436600E856C5BD8796B9 /* 断网.png */,
 				B05F83DE613E29BDBEEB93CF /* 琥珀.png */,
 				B695AB490437BE9CBBC2A921 /* 蜜橘.png */,
 				1B0830832E8CCA6D9889776D /* 星云.png */,
@@ -274,7 +274,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0570FA87AF2892E5DF09772D /* Vail.icns in Resources */,
-				30C828916C0DE4FEB7380B28 /* 伏特.png in Resources */,
+				E5B9FB03857CC8C10C283DDB /* 断网.png in Resources */,
 				6DD628AA0CFBDE13D707DB67 /* 星云.png in Resources */,
 				175048F508E0AFCB1B35FBF7 /* 朱砂.png in Resources */,
 				08EA536B5C202F8F6795F6F9 /* 琥珀.png in Resources */,
@@ -287,7 +287,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				284499825C30848DADBC992B /* Vail.icns in Resources */,
-				B0246335994E20C4BF2FC554 /* 伏特.png in Resources */,
+				966A1CCFDDEA640DC3B3B366 /* 断网.png in Resources */,
 				02D637E7C1D685876E3E690F /* 星云.png in Resources */,
 				25C0F89E0B65DD1580DD4F20 /* 朱砂.png in Resources */,
 				A38EE9D52F2B14506AA941B1 /* 琥珀.png in Resources */,
@@ -440,7 +440,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -455,7 +455,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.1.3;
+				MARKETING_VERSION = 0.1.4;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -502,7 +502,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -523,7 +523,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.1.3;
+				MARKETING_VERSION = 0.1.4;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

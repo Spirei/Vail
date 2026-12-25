@@ -83,7 +83,7 @@ enum OfflineLauncher {
 
     @MainActor
     static func launch(_ app: TargetApp) async throws -> Session {
-        try check(app)
+        try await Task.detached(priority: .userInitiated) { try check(app) }.value
         guard app.instances().isEmpty else { throw VailError("应用仍在运行，无法让已有进程进入断网模式。请先完全退出它。") }
         let task = command(for: app.executable)
         try task.run()

@@ -36,8 +36,8 @@ struct Restart: Identifiable {
 
 @MainActor
 final class AppStore: ObservableObject {
-    @Published var query = ""
-    @Published var scope = Scope.all
+    @Published var query = "" { didSet { filtered = nil } }
+    @Published var scope = Scope.all { didSet { filtered = nil } }
     @Published var error: String?
     @Published var confirmation: Restart?
     @Published var showInfo = false
@@ -45,11 +45,11 @@ final class AppStore: ObservableObject {
     @Published private(set) var loading = true
     @Published private(set) var working: String?
     @Published private(set) var stage = "正在准备…"
-    @Published private(set) var applications = [TargetApp]()
-    @Published private(set) var running = Set<String>()
+    @Published private(set) var applications = [TargetApp]() { didSet { invalidateOrder() } }
+    @Published private(set) var running = Set<String>() { didSet { invalidateOrder() } }
     @Published private(set) var partial = Set<String>()
-    @Published private(set) var favorites: Set<String>
-    @Published private(set) var sessions = [Session]()
+    @Published private(set) var favorites: Set<String> { didSet { invalidateOrder() } }
+    @Published private(set) var sessions = [Session]() { didSet { invalidateOrder() } }
     #if SYSTEM_FILTER
     let firewall = Firewall()
     #endif
@@ -58,6 +58,8 @@ final class AppStore: ObservableObject {
     private var extras: Set<String>
     private var catalog = [String: TargetApp]()
     private var runningCatalog = [String: TargetApp]()
+    private var ordered: [TargetApp]?
+    private var filtered: [TargetApp]?
     private var observers = Set<AnyCancellable>()
     private var scan: Task<Void, Never>?
     private var watches = [ProcessIdentity: DispatchSourceProcess]()
@@ -87,12 +89,25 @@ final class AppStore: ObservableObject {
         let hub = NSWorkspace.shared.notificationCenter
         Publishers.Merge(hub.publisher(for: NSWorkspace.didLaunchApplicationNotification),
                          hub.publisher(for: NSWorkspace.didTerminateApplicationNotification))
+        .filter { _ in NSApp?.occlusionState.contains(.visible) == true }
         .debounce(for: .milliseconds(250), scheduler: RunLoop.main)
         .sink { [weak self] _ in self?.updateRunning() }.store(in: &observers)
-        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in self?.updateRunning() }.store(in: &observers)
+        // Skip unrelated launches while covered. Catch up once when shown.
+        // Session exit and exec events are always monitored independently.
+        let center = NotificationCenter.default
+        Publishers.Merge(center.publisher(for: NSApplication.didBecomeActiveNotification),
+                         center.publisher(for: NSApplication.didChangeOcclusionStateNotification))
+            .filter { _ in NSApp?.occlusionState.contains(.visible) == true }
+            .debounce(for: .milliseconds(60), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, !self.loading else { return }
+                self.updateRunning()
+            }.store(in: &observers)
         #if SYSTEM_FILTER
-        firewall.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observers)
+        firewall.objectWillChange.sink { [weak self] _ in
+            self?.invalidateOrder()
+            self?.objectWillChange.send()
+        }.store(in: &observers)
         firewall.refresh()
         #endif
         refresh()
@@ -104,16 +119,19 @@ final class AppStore: ObservableObject {
         #if SYSTEM_FILTER
         paths.formUnion(firewall.paths)
         #endif
-        scan = Task {
-            let result = await Task.detached(priority: .userInitiated) { [paths] in
-                TargetApp.discover(extras: paths)
-            }.value
-            guard !Task.isCancelled else { return }
-            catalog = result
-            runningCatalog.removeAll()
-            loading = false
-            updateRunning()
+        scan = Task.detached(priority: .userInitiated) { [weak self, paths] in
+            let result = TargetApp.discover(extras: paths)
+            await self?.applyCatalog(result)
         }
+    }
+
+    private func applyCatalog(_ result: [String: TargetApp]) {
+        guard !Task.isCancelled else { return }
+        scan = nil
+        catalog = result
+        runningCatalog.removeAll()
+        if loading { loading = false }
+        updateRunning(catalogChanged: true)
     }
 
     private func saveSessions() {
@@ -141,37 +159,36 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func updateRunning() {
+    func updateRunning(catalogChanged: Bool = false) {
         let active = sessions.filter(\.isActive)
         if sessions != active { sessions = active; saveSessions() }
         var paths = Set(active.map(\.appPath))
         var mixed = Set<String>()
-        var current = catalog
         var next = [String: TargetApp]()
         for instance in NSWorkspace.shared.runningApplications where !instance.isTerminated {
             guard let url = instance.bundleURL, url.pathExtension.lowercased() == "app" else { continue }
             let path = url.path
-            if !active.isEmpty {
-                let id = catalog[path]?.id ?? runningCatalog[path]?.id ?? path
-                if active.contains(where: { $0.appPath == id && $0.process.pid != instance.processIdentifier }) {
-                    mixed.insert(id)
-                }
-            }
-            if let known = catalog[path] ?? runningCatalog[path] {
-                next[path] = known
-                current[known.id] = known
-                paths.insert(known.id)
-            } else if instance.activationPolicy != .prohibited,
+            let id: String
+            if let installed = catalog[path] {
+                id = installed.id
+            } else {
+                guard instance.activationPolicy != .prohibited,
                       !path.hasPrefix("/System/Library/"), !path.contains(".app/Contents/"),
-                      let app = TargetApp(url) {
-                next[path] = app
-                current[app.id] = app
-                paths.insert(app.id)
+                      let extra = runningCatalog[path] ?? TargetApp(url) else { continue }
+                next[path] = extra
+                id = extra.id
+            }
+            paths.insert(id)
+            if active.contains(where: { $0.appPath == id && $0.process.pid != instance.processIdentifier }) {
+                mixed.insert(id)
             }
         }
-        runningCatalog = next
         if mixed != partial { partial = mixed }
         if paths != running { running = paths }
+        guard catalogChanged || runningCatalog != next else { return }
+        runningCatalog = next
+        var current = catalog
+        for app in next.values { current[app.id] = app }
         let sorted = current.values.sorted { lhs, rhs in
             let comparison = lhs.name.localizedStandardCompare(rhs.name)
             return comparison == .orderedSame ? lhs.id < rhs.id : comparison == .orderedAscending
@@ -187,27 +204,44 @@ final class AppStore: ObservableObject {
         #endif
     }
 
+    private func invalidateOrder() {
+        ordered = nil
+        filtered = nil
+    }
+
+    // Preserve the catalog's alphabetical order within each group. A query
+    // or a UI redraw never changes the relative order of the applications.
+    private func grouped(blocked: Set<String>) -> [TargetApp] {
+        if let ordered { return ordered }
+        var groups = [[TargetApp]](repeating: [], count: 4)
+        for app in applications {
+            let rank = blocked.contains(app.id) ? 0 : favorites.contains(app.id) ? 1 : running.contains(app.id) ? 2 : 3
+            groups[rank].append(app)
+        }
+        let result = groups.flatMap { $0 }
+        ordered = result
+        return result
+    }
+
     var visible: [TargetApp] {
-        let blocked = limited, favorites = favorites, running = running
-        let items = applications.filter { app in
-            guard app.matches(query) else { return false }
+        if let filtered { return filtered }
+        let blocked = limited
+        let apps = grouped(blocked: blocked)
+        let term = TargetApp.normalized(query)
+        if term.isEmpty && scope == .all {
+            filtered = apps
+            return apps
+        }
+        let result = apps.filter { app in
             switch scope {
-            case .all: return true
-            case .running: return running.contains(app.id)
-            case .blocked: return blocked.contains(app.id)
-            case .starred: return favorites.contains(app.id)
+            case .running where !running.contains(app.id): return false
+            case .blocked where !blocked.contains(app.id): return false
+            case .starred where !favorites.contains(app.id): return false
+            default: return app.matches(normalized: term)
             }
         }
-        // Keep alphabetical order inside each group.
-        return items.sorted { lhs, rhs in
-            func rank(_ app: TargetApp) -> Int {
-                if blocked.contains(app.id) { return 0 }
-                if favorites.contains(app.id) { return 1 }
-                if running.contains(app.id) { return 2 }
-                return 3
-            }
-            return rank(lhs) < rank(rhs)
-        }
+        filtered = result
+        return result
     }
 
     func toggleFavorite(_ app: TargetApp) {
@@ -244,8 +278,8 @@ final class AppStore: ObservableObject {
         defaults.set(favorites.sorted(), forKey: "favorites")
         query = ""
         scope = .starred
-        updateRunning()
-        refresh()
+        updateRunning(catalogChanged: true)
+        if scan != nil { refresh() }
         return true
     }
 

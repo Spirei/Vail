@@ -21,7 +21,13 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
 struct VailApp: App {
     @NSApplicationDelegateAdaptor(AppLifecycle.self) private var lifecycle
     @StateObject private var store = AppStore()
-    @AppStorage("icon") private var icon = IconStyle.amber
+    @AppStorage("icon") private var icon = IconStyle.offline
+
+    init() {
+        if UserDefaults.standard.string(forKey: "icon") == "伏特" {
+            UserDefaults.standard.set(IconStyle.offline.rawValue, forKey: "icon")
+        }
+    }
 
     var body: some Scene {
         Window("Vail", id: "main") {
@@ -53,7 +59,7 @@ struct VailApp: App {
 #endif
 
 enum IconStyle: String, CaseIterable, Identifiable {
-    case amber = "琥珀", orange = "蜜橘", red = "朱砂", volt = "伏特", nebula = "星云"
+    case amber = "琥珀", orange = "蜜橘", red = "朱砂", offline = "断网", nebula = "星云"
     var id: String { rawValue }
     var image: NSImage {
         NSImage(named: rawValue) ?? NSImage(named: "Vail") ?? NSImage.applicationIconNameImage
@@ -72,9 +78,9 @@ struct MainView: View {
     @Environment(\.colorScheme) private var scheme
     @AppStorage("accentChoice") private var choice = AccentChoice.system
     @AppStorage("accentHex") private var savedHex = "#F27C38"
-    private var palette: Palette { Palette(choice: choice, hex: savedHex, scheme: scheme) }
 
     var body: some View {
+        let palette = Palette(choice: choice, hex: savedHex, scheme: scheme)
         VStack(alignment: .leading, spacing: 14) {
             header
             HStack(spacing: 12) {
@@ -147,9 +153,12 @@ struct MainView: View {
             }
             Spacer()
             Button { store.choose() } label: { Label("添加应用", systemImage: "plus").padding(.horizontal, 3) }
-                .buttonStyle(.borderedProminent).tint(palette.stroke).controlSize(.large).help("从访达选择应用，也可以直接拖入窗口")
-            Button { store.showInfo = true } label: { Image(systemName: "gearshape").frame(width: 16) }
-                .controlSize(.large).help("外观与使用说明").accessibilityLabel("外观与使用说明")
+                .buttonStyle(.borderedProminent).controlSize(.large).help("从访达选择应用，也可以直接拖入窗口")
+            Button { store.showInfo = true } label: {
+                Image(systemName: "gearshape").font(.system(size: 15))
+                    .foregroundStyle(.secondary).frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("外观与使用说明").accessibilityLabel("外观与使用说明")
         }
     }
 
@@ -164,8 +173,10 @@ struct MainView: View {
                                partial: store.partial.contains(app.id),
                                starred: store.favorites.contains(app.id), working: store.working, stage: store.stage,
                                action: { store.act(on: app, restoring: blocked.contains(app.id)) }, star: { store.toggleFavorite(app) })
+                        .overlay(alignment: .bottom) {
+                            if app.id != apps.last?.id { Divider().padding(.leading, 70).opacity(0.70) }
+                        }
                         .id(app.id)
-                        if app.id != apps.last?.id { Divider().padding(.leading, 70).opacity(0.70) }
                     }
                 }
             }
@@ -182,8 +193,8 @@ struct MainView: View {
                     }
                 }
             }
-            .onChange(of: store.scope) { _, _ in if let app = store.visible.first { proxy.scrollTo(app.id, anchor: .top) } }
-            .onChange(of: store.query) { _, _ in if let app = store.visible.first { proxy.scrollTo(app.id, anchor: .top) } }
+            .onChange(of: store.scope) { _, _ in if let app = apps.first { proxy.scrollTo(app.id, anchor: .top) } }
+            .onChange(of: store.query) { _, _ in if let app = apps.first { proxy.scrollTo(app.id, anchor: .top) } }
         }
         .background(.background, in: RoundedRectangle(cornerRadius: 16))
         .clipShape(RoundedRectangle(cornerRadius: 16))
