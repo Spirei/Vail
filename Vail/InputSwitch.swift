@@ -8,6 +8,10 @@ struct InputSwitch {
         let id: String
         let bundle: String
         let name: String
+
+        func belongs(to bundleID: String) -> Bool {
+            bundle == bundleID || id == bundleID || id.hasPrefix(bundleID + ".")
+        }
     }
 
     struct Backend {
@@ -60,18 +64,31 @@ struct InputSwitch {
         guard !bundleID.isEmpty, let selected = backend.current() else {
             throw VailError("无法识别当前输入法，未重启任何应用。")
         }
-        guard selected.bundle == bundleID || selected.id == bundleID || selected.id.hasPrefix(bundleID + ".") else { return nil }
-        guard let alternate = backend.alternate(), alternate.bundle != bundleID, alternate.id != selected.id else {
+        guard selected.belongs(to: bundleID) else { return nil }
+        guard let alternate = backend.alternate(), !alternate.belongs(to: bundleID), alternate.id != selected.id else {
             throw VailError("未找到可临时使用的键盘布局。请先切到另一种输入法，再试一次。")
         }
         return InputSwitch(original: selected, alternate: alternate, backend: backend)
     }
 
-    func begin() async throws {
-        guard backend.current()?.id == original.id, backend.select(alternate.id),
-              await wait(for: alternate.id) else {
-            throw VailError("未能切换到「\(alternate.name)」，已取消重启。请手动切到其他输入法后再试。")
+    static func verifyInactive(_ bundleID: String, using backend: Backend = .system) throws {
+        guard !bundleID.isEmpty, let selected = backend.current(), !selected.belongs(to: bundleID) else {
+            throw VailError("无法确认目标输入法已切出，请检查当前输入法后重试。")
         }
+    }
+
+    func begin() async throws {
+        guard backend.current()?.id == original.id else {
+            throw VailError("当前输入法已改变，请重新确认。")
+        }
+        let requested = backend.select(alternate.id)
+        if requested, await wait(for: alternate.id) { return }
+        // A failed or timed-out selection can still change the active layout.
+        // Never undo a different selection made manually during the wait.
+        guard await restore() else {
+            throw VailError("临时切换失败，已取消重启。请从菜单手动选择「\(original.name)」。")
+        }
+        throw VailError("未能切换到「\(alternate.name)」，已取消重启。请手动切到其他输入法后再试。")
     }
 
     func restore() async -> Bool {

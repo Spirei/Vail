@@ -5,7 +5,8 @@ struct ControllerTests {
     @MainActor static func main() async throws {
         _ = NSApplication.shared
         let app = TargetApp(URL(fileURLWithPath: CommandLine.arguments[1]))!
-        guard app.bundleID == "local.spire.vail.controllerfixture", app.instances().isEmpty else {
+        guard app.bundleID == "local.spire.vail.controllerfixture." + app.url.deletingLastPathComponent().lastPathComponent,
+              app.instances().isEmpty else {
             throw VailError("Expected an unused controller test fixture")
         }
         let key = "local.spire.vail.tests.\(UUID().uuidString)"
@@ -16,14 +17,20 @@ struct ControllerTests {
         precondition(store.favorites.contains(app.id))
         precondition(store.scope == .starred && store.visible.contains(app))
         checkVisibleCache(app, store: store)
+        try await waitForCatalog(store, app)
+        try await checkUnregisteredProcess(app, store: store)
         try await OfflineLauncher.restore(app)
-        try await Task.sleep(for: .milliseconds(700))
-        let original = app.instances().first!
+        let original = try await waitForFixture(app)
         store.updateRunning()
         store.scope = .running
         precondition(store.visible.contains(app))
         store.scope = .blocked
         precondition(store.visible.isEmpty)
+        store.act(on: app, restoring: false)
+        let cancelled = store.confirmation!
+        store.cancelConfirmation()
+        store.perform(cancelled)
+        precondition(store.working == nil && !original.isTerminated)
         let promptStart = ContinuousClock.now
         store.act(on: app, restoring: false)
         print("prompt latency", promptStart.duration(to: .now))
@@ -39,7 +46,11 @@ struct ControllerTests {
         guard store.limited == [app.id], let session = store.sessions.first, session.isActive else { throw VailError("Expected active restriction") }
         precondition(store.scope == .blocked && store.visible == [app])
         print("PASS restart into restricted session through controller")
+        store.perform(confirmation)
+        precondition(store.working == nil && session.isActive)
+        print("PASS cancelled and already consumed confirmations rejected")
         let second = AppStore(defaults: prefs)
+        try await waitForCatalog(second, app)
         precondition(second.limited.contains(app.id))
         try await session.waitForInputMethod(app)
         precondition(session.isOnlyReadyInstance(of: app))
@@ -58,12 +69,69 @@ struct ControllerTests {
         second.scope = .starred
         precondition(second.visible == [app])
         print("PASS blocked list updated on restriction, reload and release")
-        let normal = app.instances().first!
+        let normal = try await waitForFixture(app)
         precondition(normal.processIdentifier != session.process.pid)
         second.act(on: app, restoring: true)
         precondition(second.error != nil && second.working == nil)
         try await OfflineLauncher.requestQuit(normal, expected: ProcessIdentity(normal.processIdentifier)!)
         print("PASS restored after controller reload, stale request refused")
+        // Favorites selected from the running list can live outside the
+        // normal search roots and have never been explicitly added.
+        prefs.removeObject(forKey: "extras")
+        let reloaded = AppStore(defaults: prefs)
+        try await waitForCatalog(reloaded, app)
+        reloaded.scope = .starred
+        precondition(reloaded.visible == [app] && !reloaded.running.contains(app.id))
+        print("PASS external favorite retained after it quit and the catalog reloaded")
+        // Same name, bundle ID, executable path and bytes, but a different
+        // file on disk. A previously selected row must no longer authorize it.
+        let sibling = app.executable.appendingPathExtension("replacement")
+        try FileManager.default.copyItem(at: app.executable, to: sibling)
+        guard rename(sibling.path, app.executable.path) == 0 else { throw VailError("Fixture replacement failed") }
+        precondition(app != TargetApp(app.url))
+        do { try OfflineLauncher.check(app); fatalError("Accepted a replaced executable") }
+        catch is VailError {}
+        print("PASS executable replaced at the same path rejected")
+    }
+
+    @MainActor static func waitForCatalog(_ store: AppStore, _ app: TargetApp) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        while store.loading && .now < deadline { try await Task.sleep(for: .milliseconds(25)) }
+        guard !store.loading, store.applications.contains(app) else { throw VailError("Fixture missing after catalog load") }
+    }
+
+    @MainActor static func waitForFixture(_ app: TargetApp) async throws -> NSRunningApplication {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while .now < deadline {
+            if let instance = app.instances().first, app.matches(instance), instance.isFinishedLaunching { return instance }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        throw VailError("Fixture did not register in time")
+    }
+
+    @MainActor static func checkUnregisteredProcess(_ app: TargetApp, store: AppStore) async throws {
+        let child = Process()
+        let pipe = Pipe()
+        child.executableURL = app.executable
+        child.arguments = ["--background"]
+        child.standardInput = pipe
+        try child.run()
+        defer {
+            pipe.fileHandleForWriting.closeFile()
+            child.waitUntilExit()
+        }
+        precondition(child.isRunning && app.instances().isEmpty)
+        store.act(on: app, restoring: false)
+        guard let prompt = store.confirmation, prompt.identity == nil else { throw VailError("Unexpected background prompt") }
+        store.perform(prompt)
+        do {
+            try await waitForOperation(store)
+            throw VailError("Unexpectedly launched a second copy")
+        } catch let failure as VailError where failure.detail.contains("仍在运行") {
+            guard child.isRunning, store.sessions.isEmpty else { throw VailError("Hidden process state changed") }
+            store.error = nil
+        }
+        print("PASS unregistered background instance left alone, duplicate refused")
     }
 
     @MainActor static func checkVisibleCache(_ app: TargetApp, store: AppStore) {

@@ -135,7 +135,7 @@ struct MainView: View {
         .alert(store.confirmation?.title ?? "确认操作",
                isPresented: Binding(get: { store.confirmation != nil }, set: { if !$0 { store.confirmation = nil } }),
                presenting: store.confirmation) { request in
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel, action: store.cancelConfirmation)
             Button(request.action) { store.perform(request) }
         } message: { request in
             Text(request.message)
@@ -165,12 +165,20 @@ struct MainView: View {
     private var appList: some View {
         let apps = store.visible
         let blocked = store.limited
+        #if SYSTEM_FILTER
+        let inactive: String? = !store.firewall.statusKnown ? "过滤状态待确认" :
+            store.firewall.isEnabled ? nil : "未启用过滤"
+        let busy = store.firewall.busy
+        #else
+        let inactive: String? = nil
+        let busy = store.working != nil
+        #endif
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(apps) { app in
                         AppRow(app: app, running: store.running.contains(app.id), limited: blocked.contains(app.id),
-                               partial: store.partial.contains(app.id),
+                               partial: store.partial.contains(app.id), inactive: inactive, busy: busy,
                                starred: store.favorites.contains(app.id), working: store.working, stage: store.stage,
                                action: { store.act(on: app, restoring: blocked.contains(app.id)) }, star: { store.toggleFavorite(app) })
                         .overlay(alignment: .bottom) {
@@ -186,9 +194,11 @@ struct MainView: View {
                         ProgressView().controlSize(.small)
                     } else {
                         ContentUnavailableView {
-                            Label(emptyTitle, systemImage: emptySymbol)
+                            Label(store.scope == .blocked ? inactive ?? emptyTitle : emptyTitle, systemImage: emptySymbol)
                         } description: {
-                            Text(emptyMessage)
+                            if store.scope == .blocked && inactive != nil {
+                                Text("请先检查系统过滤状态。")
+                            } else { Text(emptyMessage) }
                         }
                     }
                 }
@@ -232,7 +242,15 @@ struct MainView: View {
                 #endif
             }.buttonStyle(.plain).help("查看断网范围与恢复方法")
             Spacer()
+            #if SYSTEM_FILTER
+            if store.firewall.isEnabled {
+                Text("已限制 \(store.limited.count) 项").monospacedDigit()
+            } else if store.firewall.statusKnown {
+                Text("已存 \(store.firewall.paths.count) 条规则").monospacedDigit()
+            }
+            #else
             Text("已限制 \(store.limited.count) 项").monospacedDigit()
+            #endif
             Divider().frame(height: 12).padding(.horizontal, 4)
             Button { store.refresh() } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.plain).help("刷新列表").accessibilityLabel("刷新列表")

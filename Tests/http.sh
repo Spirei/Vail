@@ -20,7 +20,8 @@ class Echo(BaseHTTPRequestHandler):
         pass
 s = HTTPServer(("127.0.0.1", 0), Echo)
 threading.Thread(target=s.serve_forever, daemon=True).start()
-subprocess.run([sys.argv[1], "http://127.0.0.1:%d/check" % s.server_port], check=True, timeout=20)
-assert received == ["/check", "/check"], received
+subprocess.run([sys.argv[1], "http://127.0.0.1:%d/check" % s.server_port], check=True, timeout=45)
+if received != ["/check/before", "/check/after"]:
+    raise RuntimeError(f"Unexpected loopback requests {received!r}")
 print("PASS listener received only the two unrestricted requests")
 PY

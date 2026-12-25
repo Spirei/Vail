@@ -4,19 +4,27 @@ import SwiftUI
 // thumbnail crosses the actor boundary, never an application's full NSImage.
 private actor RowIcons {
     static let shared = RowIcons()
-    private let cache = NSCache<NSString, CGImage>()
+    private final class Thumbnail {
+        let app: TargetApp
+        let image: CGImage
+        init(app: TargetApp, image: CGImage) {
+            self.app = app
+            self.image = image
+        }
+    }
+    private let cache = NSCache<NSString, Thumbnail>()
 
     private init() {
         cache.countLimit = 48
         cache.totalCostLimit = 1_572_864
     }
 
-    func thumbnail(for path: String) -> CGImage? {
+    func thumbnail(for app: TargetApp) -> CGImage? {
         guard !Task.isCancelled else { return nil }
-        let key = path as NSString
-        if let hit = cache.object(forKey: key) { return hit }
+        let key = app.id as NSString
+        if let hit = cache.object(forKey: key), hit.app == app { return hit.image }
         return autoreleasepool {
-            let icon = NSWorkspace.shared.icon(forFile: path)
+            let icon = NSWorkspace.shared.icon(forFile: app.id)
             let side = 84
             let bounds = CGRect(x: 0, y: 0, width: side, height: side)
             var proposed = bounds
@@ -28,7 +36,7 @@ private actor RowIcons {
             context.interpolationQuality = .high
             context.draw(source, in: bounds)
             guard let image = context.makeImage() else { return nil }
-            cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+            cache.setObject(Thumbnail(app: app, image: image), forKey: key, cost: image.bytesPerRow * image.height)
             return image
         }
     }
@@ -40,6 +48,8 @@ struct AppRow: View {
     let running: Bool
     let limited: Bool
     let partial: Bool
+    let inactive: String?
+    let busy: Bool
     let starred: Bool
     let working: String?
     let stage: String
@@ -62,8 +72,8 @@ struct AppRow: View {
                 }
             }
             .frame(width: 42, height: 42)
-            .task(id: app.id) {
-                guard let image = await RowIcons.shared.thumbnail(for: app.id), !Task.isCancelled else { return }
+            .task(id: app) {
+                guard let image = await RowIcons.shared.thumbnail(for: app), !Task.isCancelled else { return }
                 icon = image
             }
             .onDisappear { icon = nil }
@@ -72,6 +82,8 @@ struct AppRow: View {
                 Text(app.name).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 if working == app.id {
                     Text(stage).foregroundStyle(.secondary)
+                } else if let inactive {
+                    Text(inactive).foregroundStyle(.secondary)
                 } else if limited {
                     #if SYSTEM_FILTER
                     Label("已禁止新连接", systemImage: "wifi.slash").foregroundStyle(palette.ink)
@@ -106,7 +118,7 @@ struct AppRow: View {
                     .background(limited ? palette.stroke.opacity(Palette.buttonOpacity) : Color.primary.opacity(0.065), in: .capsule)
                     .foregroundStyle(limited ? palette.buttonInk : .primary)
                     .contentShape(.capsule)
-                }.buttonStyle(.plain).disabled(working != nil).accessibilityLabel("\(app.name)，\(title)")
+                }.buttonStyle(.plain).disabled(busy || inactive != nil).accessibilityLabel("\(app.name)，\(title)")
             }
         }
         .padding(.horizontal, 16).frame(height: 64)
@@ -114,7 +126,7 @@ struct AppRow: View {
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .contextMenu {
-            Button(title, action: action).disabled(working != nil)
+            Button(title, action: action).disabled(busy || inactive != nil)
             Button(starred ? "取消收藏" : "收藏", action: star)
             Divider()
             Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([app.url]) }

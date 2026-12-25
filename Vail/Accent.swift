@@ -5,6 +5,7 @@ struct RGB: Equatable {
     private init(value: Int) { self.value = value }
 
     init?(_ raw: String) {
+        guard raw.utf8.prefix(129).count <= 128 else { return nil }
         var digits = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if digits.hasPrefix("#") { digits.removeFirst() }
         else if digits.lowercased().hasPrefix("0x") { digits.removeFirst(2) }
@@ -15,7 +16,8 @@ struct RGB: Equatable {
     }
 
     init?(_ color: NSColor) {
-        guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
+        guard let rgb = color.usingColorSpace(.sRGB), rgb.redComponent.isFinite,
+              rgb.greenComponent.isFinite, rgb.blueComponent.isFinite else { return nil }
         func byte(_ c: CGFloat) -> Int { Int((min(max(c, 0), 1) * 255).rounded()) }
         value = byte(rgb.redComponent) << 16 | byte(rgb.greenComponent) << 8 | byte(rgb.blueComponent)
     }
@@ -84,6 +86,30 @@ struct RGB: Equatable {
             if meetsTarget(sample) { high = t; best = sample } else { low = t }
         }
         return best
+    }
+}
+
+// A valid three-digit prefix is not necessarily the intended colour. Keep
+// the starting value until a complete edit is accepted or cancelled.
+struct HexDraft {
+    private(set) var text: String
+    private var original: String?
+
+    init(_ value: String) { text = value }
+
+    mutating func edit(_ value: String, saved: String) -> String? {
+        if original == nil { original = saved }
+        text = value
+        guard let rgb = RGB(value),
+              value.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count >= 6 else { return nil }
+        return rgb.hex
+    }
+
+    mutating func finish(cancelled: Bool = false) -> String? {
+        guard let original else { return nil }
+        text = cancelled ? original : RGB(text)?.hex ?? original
+        self.original = nil
+        return text
     }
 }
 
@@ -162,12 +188,12 @@ struct AccentSettings: View {
     @Binding var choice: AccentChoice
     @Binding var savedHex: String
     @Environment(\.palette) private var palette
-    @State private var draft = ""
+    @State private var draft = HexDraft("")
     @State private var copied = false
     @State private var sampler: NSColorSampler?
     @State private var editing = false
 
-    private var valid: RGB? { RGB(draft) }
+    private var valid: RGB? { RGB(draft.text) }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -201,8 +227,13 @@ struct AccentSettings: View {
                 .accessibilityLabel("强调色，\(choice.rawValue)")
             if choice == .custom { customEditor }
         }
-        .onAppear { draft = savedHex }
-        .onChange(of: choice) { _, _ in draft = savedHex; copied = false }
+        .onAppear { draft = HexDraft(savedHex) }
+        .onChange(of: choice) { _, _ in
+            finishEditing()
+            draft = HexDraft(savedHex)
+            copied = false
+        }
+        .onDisappear { finishEditing() }
     }
 
     private var customEditor: some View {
@@ -221,15 +252,14 @@ struct AccentSettings: View {
                     }.allowsHitTesting(false)
                 }
                 .help("打开调色板，可从屏幕取色")
-            HexField(text: $draft, editing: $editing, color: NSColor(palette.stroke),
+            HexField(text: Binding(get: { draft.text }, set: { value in
+                copied = false
+                if let hex = draft.edit(value, saved: savedHex) { savedHex = hex }
+            }), editing: $editing, color: NSColor(palette.stroke),
                      onCopy: { raw in if let rgb = RGB(raw) { copied = rgb.copy(to: .general) } },
-                     onCancel: { draft = savedHex })
+                     onCancel: { finishEditing(cancelled: true) })
                 .frame(width: 59, height: 16)
                 .accessibilityAction(named: "复制色号", copyHex)
-                .onChange(of: draft) { _, value in
-                    copied = false
-                    if let rgb = RGB(value) { savedHex = rgb.hex }
-                }
                 .onChange(of: editing) { _, focused in if !focused { finishEditing() } }
         }
         .padding(.leading, 7).padding(.trailing, 4).frame(height: 28)
@@ -250,13 +280,15 @@ struct AccentSettings: View {
         }
     }
 
-    private func finishEditing() {
-        if let rgb = valid { apply(rgb) } else { draft = savedHex }
+    private func finishEditing(cancelled: Bool = false) {
+        if let value = draft.finish(cancelled: cancelled), value != savedHex { savedHex = value }
+        editing = false
     }
 
     private func apply(_ rgb: RGB) {
         savedHex = rgb.hex
-        draft = rgb.hex
+        draft = HexDraft(rgb.hex)
+        copied = false
     }
 
     private func copyHex() {
@@ -265,7 +297,8 @@ struct AccentSettings: View {
     }
 
     private func sample() {
-        editing = false
+        guard sampler == nil else { return }
+        finishEditing()
         let picker = NSColorSampler()
         sampler = picker
         picker.show { color in
@@ -286,13 +319,23 @@ private final class HexSelection: NSLayoutManager {
     }
 }
 
-private final class HexEditor: NSTextView {
+final class HexEditor: NSTextView {
     var copyColor: ((String) -> Void)?
 
     override func mouseDown(with event: NSEvent) {
         guard event.clickCount == 2 else { super.mouseDown(with: event); return }
         selectAll(nil)
         copyColor?(string)
+    }
+
+    override func paste(_ sender: Any?) {
+        if !pasteColor(from: .general) { NSSound.beep() }
+    }
+
+    func pasteColor(from board: NSPasteboard) -> Bool {
+        guard let color = RGB.pasted(from: board) else { return false }
+        insertText(color.hex, replacementRange: NSRange(location: 0, length: string.utf16.count))
+        return true
     }
 }
 
@@ -356,8 +399,8 @@ private struct HexField: NSViewRepresentable {
         func controlTextDidEndEditing(_ notification: Notification) { parent.editing = false }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
-            control.abortEditing()
             parent.onCancel()
+            control.abortEditing()
             parent.editing = false
             return true
         }

@@ -6,6 +6,30 @@ struct AccentTests {
         _ = NSApplication.shared
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
+        let original = "#E33B0A"
+        var draft = HexDraft(original)
+        precondition(draft.edit("#abc", saved: original) == nil)
+        precondition(draft.edit("#abcd", saved: original) == nil)
+        precondition(draft.finish() == original)
+        precondition(draft.edit("#f03", saved: original) == nil)
+        precondition(draft.finish() == "#FF0033")
+        precondition(draft.edit("#abc123", saved: "#FF0033") == "#ABC123")
+        precondition(draft.finish(cancelled: true) == "#FF0033")
+        precondition(draft.edit("#123456", saved: original) == "#123456")
+        precondition(draft.edit("#12345", saved: "#123456") == nil)
+        precondition(draft.finish() == original && draft.finish() == nil)
+        precondition(RGB(String(repeating: " ", count: 2048) + "#FFF") == nil)
+        print("PASS incomplete edits, short hex on commit, invalid suffix and cancellation restore")
+        let editor = HexEditor(usingTextLayoutManager: false)
+        editor.isFieldEditor = true
+        editor.string = original
+        editor.setSelectedRange(NSRange(location: 3, length: 0))
+        board.setString(" #abC\n", forType: .string)
+        precondition(editor.pasteColor(from: board) && editor.string == "#AABBCC")
+        board.clearContents()
+        board.setString("not a colour", forType: .string)
+        precondition(!editor.pasteColor(from: board) && editor.string == "#AABBCC")
+        print("PASS complete replacement paste with no selection and invalid paste preserved")
         for (input, expected) in [("#aBc", "#AABBCC"), ("fff", "#FFFFFF"), ("2f6fDB", "#2F6FDB"),
                                   (" #000012\n", "#000012"), ("0x123456", "#123456")] {
             let rgb = RGB(input)!

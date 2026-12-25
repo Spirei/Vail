@@ -1,5 +1,24 @@
 import AppKit
-import Carbon
+
+// A cached Bundle can keep reporting the same metadata after an in-place
+// application update. Bind the selected row to the executable on disk as well.
+private struct BinaryRevision: Hashable, Sendable {
+    let device: dev_t
+    let inode: ino_t
+    let size: off_t
+    let modified: Int
+    let nanoseconds: Int
+
+    init?(_ path: String) {
+        var info = stat()
+        guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        size = info.st_size
+        modified = info.st_mtimespec.tv_sec
+        nanoseconds = info.st_mtimespec.tv_nsec
+    }
+}
 
 struct TargetApp: Identifiable, Hashable, Sendable {
     let url: URL
@@ -9,6 +28,7 @@ struct TargetApp: Identifiable, Hashable, Sendable {
     let isInputMethod: Bool
     let id: String
     private let searchIndex: String
+    private let revision: BinaryRevision
     var fileName: String { url.deletingPathExtension().lastPathComponent }
 
     init?(_ input: URL) {
@@ -18,13 +38,16 @@ struct TargetApp: Identifiable, Hashable, Sendable {
               let bundle = Bundle(url: url),
               let executable = bundle.executableURL?.resolvingSymlinksInPath(),
               executable.path.hasPrefix(url.path + "/"),
+              let revision = BinaryRevision(executable.path),
               FileManager.default.isExecutableFile(atPath: executable.path),
+              bundle.bundleIdentifier == nil || bundle.bundleIdentifier != Bundle.main.bundleIdentifier,
               bundle.bundleIdentifier != "local.spire.vail",
               bundle.bundleIdentifier != "local.spire.vail.firewall"
         else { return nil }
         self.url = url
         self.id = url.path
         self.executable = executable
+        self.revision = revision
         self.bundleID = bundle.bundleIdentifier ?? ""
         isInputMethod = url.pathComponents.contains("Input Methods") ||
             bundle.object(forInfoDictionaryKey: "InputMethodConnectionName") != nil
@@ -52,14 +75,6 @@ struct TargetApp: Identifiable, Hashable, Sendable {
 
     func matches(normalized query: String) -> Bool {
         query.isEmpty || searchIndex.range(of: query, options: .literal) != nil
-    }
-
-    @MainActor
-    var currentlySelected: Bool {
-        guard isInputMethod, !bundleID.isEmpty,
-              let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-              let pointer = TISGetInputSourceProperty(source, kTISPropertyBundleID) else { return false }
-        return (Unmanaged<CFString>.fromOpaque(pointer).takeUnretainedValue() as String) == bundleID
     }
 
     static func discover(extras: Set<String>, roots: [URL]? = nil) -> [String: TargetApp] {
@@ -93,6 +108,12 @@ struct TargetApp: Identifiable, Hashable, Sendable {
             add(URL(fileURLWithPath: path))
         }
         return results
+    }
+
+    @MainActor
+    func matches(_ instance: NSRunningApplication) -> Bool {
+        !instance.isTerminated && instance.bundleURL?.resolvingSymlinksInPath().path == id &&
+            instance.executableURL?.resolvingSymlinksInPath().path == executable.path
     }
 
     @MainActor

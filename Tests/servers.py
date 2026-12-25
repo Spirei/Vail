@@ -1,3 +1,4 @@
+import fcntl
 import os
 import pathlib
 import plistlib
@@ -56,11 +57,18 @@ gui.listen()
 threading.Thread(target=receive_pids, args=(gui, root), daemon=True).start()
 
 app = root / "Vail Test.app"
-info = dict(CFBundleIdentifier='local.spire.vail.fixture', CFBundleName='Vail Test', CFBundlePackageType='APPL',
+info = dict(CFBundleName='Vail Test', CFBundlePackageType='APPL',
             CFBundleExecutable='Fixture', LSUIElement=True, VailPort=gui.getsockname()[1])
-(app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
 modes = {"0": (False,), "1": (True,), "both": (False, True)}[os.getenv("TEST_APP_SANDBOX", "both")]
 for index, sandboxed in enumerate(modes):
+    # The ad hoc sandbox container is associated with a stable test ID.
+    # Serialize this case to avoid competing Launch Services registrations.
+    if sandboxed:
+        lock = open(__file__, "rb")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    info["CFBundleIdentifier"] = "local.spire.vail.fixture" + ("" if sandboxed else "." + root.name)
+    info["VailReport"] = not sandboxed
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
     options = []
     if sandboxed:
         entitlements = root / "Test.entitlements"
@@ -68,4 +76,5 @@ for index, sandboxed in enumerate(modes):
         options = ["--entitlements", str(entitlements)]
     subprocess.run(["codesign", "-s", "-", "-f", *options, str(app)], check=True)
     subprocess.run([str(root / 'integration'), str(root), 'sandboxed' if sandboxed else 'regular',
-                    *(ports if index == 0 else [])], timeout=80, check=True)
+                    *(ports if index == 0 else [])], timeout=80, check=True,
+                   env={**os.environ, "VAIL_TEST_PARENT_SECRET": "fixture-only"})

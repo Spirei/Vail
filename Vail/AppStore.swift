@@ -8,6 +8,7 @@ enum Scope: String, CaseIterable, Identifiable {
 }
 
 struct Restart: Identifiable {
+    let id = UUID()
     let app: TargetApp
     let identity: ProcessIdentity?
     let restoring: Bool
@@ -31,7 +32,6 @@ struct Restart: Identifiable {
         }
         return text
     }
-    var id: String { app.id }
 }
 
 @MainActor
@@ -62,7 +62,10 @@ final class AppStore: ObservableObject {
     private var filtered: [TargetApp]?
     private var observers = Set<AnyCancellable>()
     private var scan: Task<Void, Never>?
+    private var pendingID: UUID?
+    #if !SYSTEM_FILTER
     private var watches = [ProcessIdentity: DispatchSourceProcess]()
+    #endif
 
     #if VAIL_DOCS
     // Documentation previews are never built into either shipping application.
@@ -82,10 +85,13 @@ final class AppStore: ObservableObject {
         self.defaults = defaults
         favorites = Set(defaults.stringArray(forKey: "favorites") ?? [])
         extras = Set(defaults.stringArray(forKey: "extras") ?? [])
+        #if !SYSTEM_FILTER
         if let data = defaults.data(forKey: "sessions"), let saved = try? JSONDecoder().decode([Session].self, from: data) {
             sessions = saved.filter(\.isActive)
+            if saved != sessions { defaults.set(try? JSONEncoder().encode(sessions), forKey: "sessions") }
         }
         syncWatches()
+        #endif
         let hub = NSWorkspace.shared.notificationCenter
         Publishers.Merge(hub.publisher(for: NSWorkspace.didLaunchApplicationNotification),
                          hub.publisher(for: NSWorkspace.didTerminateApplicationNotification))
@@ -108,6 +114,13 @@ final class AppStore: ObservableObject {
             self?.invalidateOrder()
             self?.objectWillChange.send()
         }.store(in: &observers)
+        // Preference loading is asynchronous and can finish after the initial
+        // scan. Read the committed value after @Published's willSet notification.
+        firewall.$paths.dropFirst().removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.firewall.paths.contains(where: { self.catalog[$0] == nil }) else { return }
+                self.refresh()
+            }.store(in: &observers)
         firewall.refresh()
         #endif
         refresh()
@@ -115,9 +128,11 @@ final class AppStore: ObservableObject {
 
     func refresh() {
         scan?.cancel()
-        var paths = extras.union(sessions.map(\.appPath))
+        var paths = extras.union(favorites)
         #if SYSTEM_FILTER
         paths.formUnion(firewall.paths)
+        #else
+        paths.formUnion(sessions.map(\.appPath))
         #endif
         scan = Task.detached(priority: .userInitiated) { [weak self, paths] in
             let result = TargetApp.discover(extras: paths)
@@ -134,6 +149,7 @@ final class AppStore: ObservableObject {
         updateRunning(catalogChanged: true)
     }
 
+    #if !SYSTEM_FILTER
     private func saveSessions() {
         defaults.set(try? JSONEncoder().encode(sessions), forKey: "sessions")
         syncWatches()
@@ -158,13 +174,23 @@ final class AppStore: ObservableObject {
             source.resume()
         }
     }
+    #endif
 
     func updateRunning(catalogChanged: Bool = false) {
+        #if SYSTEM_FILTER
+        let active = [Session]()
+        #else
         let active = sessions.filter(\.isActive)
         if sessions != active { sessions = active; saveSessions() }
+        #endif
         var paths = Set(active.map(\.appPath))
         var mixed = Set<String>()
         var next = [String: TargetApp]()
+        // An app discovered only through its running instance can restart
+        // without registering with Launch Services. Keep its session visible.
+        for path in paths where catalog[path] == nil {
+            next[path] = runningCatalog[path] ?? TargetApp(URL(fileURLWithPath: path))
+        }
         for instance in NSWorkspace.shared.runningApplications where !instance.isTerminated {
             guard let url = instance.bundleURL, url.pathExtension.lowercased() == "app" else { continue }
             let path = url.path
@@ -245,7 +271,14 @@ final class AppStore: ObservableObject {
     }
 
     func toggleFavorite(_ app: TargetApp) {
-        if !favorites.insert(app.id).inserted { favorites.remove(app.id) }
+        if favorites.insert(app.id).inserted {
+            // A running app outside the standard directories must remain
+            // selectable after it exits and when Vail is reopened.
+            catalog[app.id] = app
+            if scan != nil { refresh() }
+        } else {
+            favorites.remove(app.id)
+        }
         defaults.set(favorites.sorted(), forKey: "favorites")
     }
 
@@ -286,8 +319,9 @@ final class AppStore: ObservableObject {
     func act(on app: TargetApp, restoring: Bool) {
         guard working == nil else { return }
         #if SYSTEM_FILTER
-        firewall.change(app)
+        firewall.change(app, blocked: !restoring)
         #else
+        cancelConfirmation()
         guard restoring == sessions.contains(where: { $0.appPath == app.id && $0.isActive }) else {
             updateRunning()
             error = "运行状态已改变，请检查当前状态后再操作。"
@@ -302,7 +336,7 @@ final class AppStore: ObservableObject {
             return
         }
         if let instance = instances.first {
-            guard instance.bundleURL?.resolvingSymlinksInPath().path == app.id,
+            guard app.matches(instance),
                   let identity = ProcessIdentity(instance.processIdentifier),
                   !restoring || sessions.contains(where: { $0.appPath == app.id && $0.process == identity })
             else {
@@ -315,11 +349,21 @@ final class AppStore: ObservableObject {
         } else {
             confirmation = Restart(app: app, identity: nil, restoring: false, switchPlan: plan)
         }
+        pendingID = confirmation?.id
         #endif
     }
 
+    func cancelConfirmation() {
+        pendingID = nil
+        confirmation = nil
+    }
+
     func perform(_ request: Restart) {
-        guard working == nil else { return }
+        #if !SYSTEM_FILTER
+        // SwiftUI may dismiss the alert (clearing confirmation) before it
+        // invokes the action. Consume the matching approval exactly once.
+        guard working == nil, request.id == pendingID else { return }
+        cancelConfirmation()
         let app = request.app
         stage = "正在准备…"
         working = app.id
@@ -327,15 +371,25 @@ final class AppStore: ObservableObject {
             let activity = ProcessInfo.processInfo.beginActivity(options: [.suddenTerminationDisabled, .automaticTerminationDisabled],
                                                                 reason: "切换应用的联网权限")
             defer {
-                working = nil
                 updateRunning()
                 ProcessInfo.processInfo.endActivity(activity)
+                working = nil
             }
             var switched = false
             do {
                 guard app == TargetApp(app.url) else { throw VailError("应用已更新或移动，请刷新后再试。") }
-                if !request.restoring {
-                    try await Task.detached(priority: .userInitiated) { try OfflineLauncher.check(app) }.value
+                // Launch itself preflights a stopped app. If an existing process
+                // or keyboard is involved, also check before changing either.
+                if request.identity != nil || request.switchPlan != nil {
+                    try await Task.detached(priority: .userInitiated) {
+                        if !request.restoring { try OfflineLauncher.check(app) }
+                        try ProcessIdentity.checkForOtherInstances(of: app.executable.path, excluding: request.identity)
+                    }.value
+                }
+                guard app == TargetApp(app.url),
+                      request.restoring == sessions.contains(where: { $0.appPath == app.id && $0.isActive }),
+                      request.identity.map({ ProcessIdentity($0.pid) == $0 }) ?? app.instances().isEmpty else {
+                    throw VailError("应用运行状态已改变，请重新确认。")
                 }
                 if let plan = request.switchPlan {
                     stage = "正在切换键盘…"
@@ -343,13 +397,10 @@ final class AppStore: ObservableObject {
                     switched = true
                 }
                 if let identity = request.identity {
-                    if app.currentlySelected {
-                        throw VailError("正在使用的输入法发生了变化，请重新确认。")
-                    }
+                    if app.isInputMethod { try InputSwitch.verifyInactive(app.bundleID) }
                     let current = app.instances()
                     guard current.count == 1, let instance = current.first,
-                          instance.bundleURL?.resolvingSymlinksInPath().path == app.id,
-                          instance.executableURL?.resolvingSymlinksInPath().path == app.executable.path else {
+                          app.matches(instance), app == TargetApp(app.url) else {
                         throw VailError("应用运行状态已改变，请重新选择。")
                     }
                     stage = "等待应用退出…"
@@ -381,10 +432,12 @@ final class AppStore: ObservableObject {
                 var message = error.localizedDescription
                 if switched, let plan = request.switchPlan {
                     let instances = app.instances()
-                    if instances.count != 1 || request.identity == nil ||
-                        ProcessIdentity(instances[0].processIdentifier) != request.identity {
+                    let canReturn = instances.count == 1 && app.matches(instances[0]) &&
+                        ((request.identity != nil && ProcessIdentity(instances[0].processIdentifier) == request.identity) ||
+                         (request.restoring && instances[0].isFinishedLaunching))
+                    if !canReturn {
                         if plan.backend.current()?.id == plan.alternate.id {
-                            message += " 为避免普通启动，已保留「\(plan.alternate.name)」。"
+                            message += " 未能确认原输入法状态，已保留「\(plan.alternate.name)」。"
                         }
                     } else if !(await plan.restore()) {
                         message += " 请手动选择输入法。"
@@ -393,5 +446,6 @@ final class AppStore: ObservableObject {
                 self.error = message
             }
         }
+        #endif
     }
 }

@@ -7,7 +7,8 @@ struct Session: Codable, Equatable {
     let process: ProcessIdentity
 
     var isActive: Bool {
-        ProcessIdentity(process.pid) == process && ProcessIdentity.path(for: process.pid) == executable
+        appPath.lowercased().hasSuffix(".app") && executable.hasPrefix(appPath + "/") &&
+            ProcessIdentity(process.pid) == process && ProcessIdentity.path(for: process.pid) == executable
     }
 
     @MainActor
@@ -15,7 +16,7 @@ struct Session: Codable, Equatable {
         let instances = app.instances()
         guard instances.count == 1, let instance = instances.first else { return false }
         return instance.processIdentifier == process.pid && instance.isFinishedLaunching &&
-            instance.bundleURL?.resolvingSymlinksInPath().path == appPath && isActive
+            app.id == appPath && app.matches(instance) && isActive
     }
 
     // Record the restricted child before waiting for the input method to
@@ -44,15 +45,20 @@ enum OfflineLauncher {
 
     // macOS initializes App Sandbox before an app reaches main. A second
     // sandbox can prevent that initialization, so check before requesting quit.
-    static func usesAppSandbox(_ app: TargetApp) -> Bool {
+    private static func usesAppSandbox(_ app: TargetApp) throws -> Bool {
         var code: SecStaticCode?
         var info: CFDictionary?
+        let failure = VailError("无法读取「\(app.name)」的签名权限，已取消断网启动。")
         guard SecStaticCodeCreateWithPath(app.executable as CFURL, [], &code) == errSecSuccess,
-              let code,
-              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-              let signature = info as? [String: Any],
-              let entitlements = signature[kSecCodeInfoEntitlementsDict as String] as? [String: Any] else { return false }
-        return entitlements["com.apple.security.app-sandbox"] as? Bool == true
+              let code else { throw failure }
+        let status = SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+        if status == errSecCSUnsigned { return false }
+        guard status == errSecSuccess, let signature = info as? [String: Any] else { throw failure }
+        guard let raw = signature[kSecCodeInfoEntitlementsDict as String] else { return false }
+        guard let entitlements = raw as? [String: Any] else { throw failure }
+        guard let sandbox = entitlements["com.apple.security.app-sandbox"] else { return false }
+        guard let enabled = sandbox as? Bool else { throw failure }
+        return enabled
     }
 
     static func check(_ app: TargetApp) throws {
@@ -60,7 +66,7 @@ enum OfflineLauncher {
             throw VailError("这台 Mac 缺少 sandbox-exec，无法断网启动。")
         }
         guard app == TargetApp(app.url) else { throw VailError("应用已移动或更新，请刷新列表后再试。") }
-        if usesAppSandbox(app) {
+        if try usesAppSandbox(app) {
             throw VailError("「\(app.name)」启用了 App Sandbox，无法安全叠加轻量版限制。请使用已获授权的系统过滤版。")
         }
     }
@@ -70,11 +76,11 @@ enum OfflineLauncher {
         task.executableURL = sandbox
         task.arguments = ["-p", profile, executable.path] + arguments
         task.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
-        var env = ProcessInfo.processInfo.environment
-        for key in ["__CFBundleIdentifier", "XPC_SERVICE_NAME", "XPC_FLAGS", "APP_SANDBOX_CONTAINER_ID"] {
-            env.removeValue(forKey: key)
-        }
-        task.environment = env
+        // Avoid passing shell secrets, custom service names or debugger flags
+        // from the process which happened to launch Vail into another app.
+        let allowed = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "LANG",
+                       "LC_CTYPE", "LC_ALL", "LC_MESSAGES", "TZ", "__CF_USER_TEXT_ENCODING"]
+        task.environment = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) }
         task.standardInput = FileHandle.nullDevice
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
@@ -83,7 +89,11 @@ enum OfflineLauncher {
 
     @MainActor
     static func launch(_ app: TargetApp) async throws -> Session {
-        try await Task.detached(priority: .userInitiated) { try check(app) }.value
+        try await Task.detached(priority: .userInitiated) {
+            try check(app)
+            try ProcessIdentity.checkForOtherInstances(of: app.executable.path)
+        }.value
+        guard app == TargetApp(app.url) else { throw VailError("应用已移动或更新，请刷新列表后再试。") }
         guard app.instances().isEmpty else { throw VailError("应用仍在运行，无法让已有进程进入断网模式。请先完全退出它。") }
         let task = command(for: app.executable)
         try task.run()
@@ -112,6 +122,8 @@ enum OfflineLauncher {
     @MainActor
     static func requestQuit(_ instance: NSRunningApplication, expected: ProcessIdentity) async throws {
         guard !instance.isTerminated, ProcessIdentity(instance.processIdentifier) == expected,
+              let executable = instance.executableURL?.resolvingSymlinksInPath().path,
+              ProcessIdentity.path(for: expected.pid) == executable,
               instance.terminate() else {
             throw VailError("应用未接受退出请求。请手动保存并完全退出后再试。")
         }
@@ -125,7 +137,39 @@ enum OfflineLauncher {
 
     @MainActor
     static func restore(_ app: TargetApp) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            try ProcessIdentity.checkForOtherInstances(of: app.executable.path)
+        }.value
         guard app == TargetApp(app.url) else { throw VailError("应用已移动，请从访达正常打开。") }
-        _ = try await NSWorkspace.shared.openApplication(at: app.url, configuration: .init())
+        guard app.instances().isEmpty else { throw VailError("应用或其他副本仍在运行，请先完全退出后再试。") }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = !app.isInputMethod
+        let opened = try await NSWorkspace.shared.openApplication(at: app.url, configuration: config)
+        guard app.matches(opened), ProcessIdentity.path(for: opened.processIdentifier) == app.executable.path else {
+            throw VailError("系统未正常打开指定的应用副本，请检查运行状态。")
+        }
+    }
+}
+
+extension ProcessIdentity {
+    // Launch Services may not know about a background process. Only check
+    // the current user's executables immediately before an operation.
+    static func checkForOtherInstances(of executable: String, excluding expected: ProcessIdentity? = nil) throws {
+        let kind = UInt32(PROC_UID_ONLY)
+        let uid = getuid()
+        let stride = MemoryLayout<pid_t>.stride
+        let required = Int(proc_listpids(kind, uid, nil, 0))
+        guard required > 0 else { throw VailError("无法读取运行状态，请稍后重试。") }
+        var pids = [pid_t](repeating: 0, count: required / stride + 64)
+        let capacity = Int32(pids.count * stride)
+        let count = proc_listpids(kind, uid, &pids, capacity)
+        guard count > 0 && count < capacity else { throw VailError("无法确认运行状态，请稍后重试。") }
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let length = UInt32(path.count)
+        for pid in pids.prefix(Int(count) / stride) where pid > 0 {
+            guard proc_pidpath(pid, &path, length) > 0, String(cString: path) == executable,
+                  let identity = ProcessIdentity(pid), identity != expected else { continue }
+            throw VailError("同一应用的其他进程仍在运行，请先完全退出后再试。")
+        }
     }
 }

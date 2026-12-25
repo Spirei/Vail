@@ -5,3 +5,4 @@ xcuserdata/
 .DS_Store
 dist/
 Design/原稿/
+__pycache__/

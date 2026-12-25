@@ -31,7 +31,21 @@ struct InputSwitchTests {
         let callsBeforeRestore = calls
         let unknown = await transition.restore()
         precondition(!unknown && active == nil && calls == callsBeforeRestore)
+        do { try InputSwitch.verifyInactive(original.bundle, using: backend); fatalError() } catch is VailError {}
+        active = InputSwitch.Source(id: original.id, bundle: "", name: original.name)
+        do { try InputSwitch.verifyInactive(original.bundle, using: backend); fatalError() } catch is VailError {}
+        active = manual
+        try InputSwitch.verifyInactive(original.bundle, using: backend)
         print("PASS unknown current input source reports restore failure without selecting a keyboard")
+        active = original
+        let failedSwitch = InputSwitch.Backend(current: { active }, alternate: { abc }, select: { id in
+            active = id == abc.id ? abc : original
+            return id != abc.id
+        })
+        let failedTransition = try InputSwitch.plan(for: original.bundle, using: failedSwitch)!
+        do { try await failedTransition.begin(); fatalError() } catch is VailError {}
+        precondition(active == original)
+        print("PASS failed temporary selection rolled back without restarting an app")
         do {
             let missing = InputSwitch.Backend(current: { original }, alternate: { nil }, select: { _ in fatalError() })
             _ = try InputSwitch.plan(for: original.bundle, using: missing)
