@@ -1,0 +1,37 @@
+import AppKit
+
+@main
+struct AccentTests {
+    @MainActor static func main() {
+        _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        for (input, expected) in [("#aBc", "#AABBCC"), ("fff", "#FFFFFF"), ("2f6fDB", "#2F6FDB"),
+                                  (" #000012\n", "#000012"), ("0x123456", "#123456")] {
+            let rgb = RGB(input)!
+            precondition(rgb.hex == expected && rgb.copy(to: board))
+            precondition(board.string(forType: .string) == expected && RGB.pasted(from: board) == rgb)
+            precondition(RGB(rgb.native) == rgb && RGB(rgb.native.usingColorSpace(.displayP3)!) == rgb)
+        }
+        for invalid in ["", "#", "zzzzzz","x123", "-12345", "12345", "1234", "fffabcdf", "##123456", "#012 34"] {
+            board.clearContents()
+            board.setString(invalid, forType: .string)
+            precondition(RGB.pasted(from: board) == nil)
+        }
+        for value in ["#FFFFFF", "#FFFF00", "#0080FF", "#000000", "#555555", "#2C2445"] {
+            let color = RGB(value)!
+            precondition(color.readable(dark: true).luminance >= 0.36)
+            precondition(color.readable(dark: false).luminance <= 0.135)
+        }
+        precondition(AccentChoice.allCases.map(\.rawValue) == ["默认","蓝色","绿色","黄色","粉色","橙色","紫色","白色","自定义"])
+        let name = "local.spire.vail.accent-test." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: name)!
+        defer { prefs.removePersistentDomain(forName: name) }
+        prefs.set(AccentChoice.custom.rawValue, forKey: "accentChoice")
+        prefs.set("#5A3791", forKey: "accentHex")
+        let saved = UserDefaults(suiteName: name)!
+        precondition(AccentChoice(rawValue: saved.string(forKey: "accentChoice")!) == .custom)
+        precondition(RGB(saved.string(forKey:"accentHex")!)?.hex == "#5A3791")
+        print("PASS HEX paste & copy, invalid input, sRGB/P3 roundtrip, light/dark contrast, menu order and stored preferences")
+    }
+}

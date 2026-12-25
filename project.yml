@@ -1,0 +1,71 @@
+name: Vail
+options:
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    ENABLE_HARDENED_RUNTIME: YES
+    MARKETING_VERSION: "0.1.3"
+    CURRENT_PROJECT_VERSION: 4
+    VAIL_BASE_ID: local.spire.vail
+    CODE_SIGN_STYLE: Automatic
+    GENERATE_INFOPLIST_FILE: NO
+targets:
+  Vail:
+    type: application
+    platform: macOS
+    sources:
+      - Vail
+      - Shared
+      - Resources/Icons
+      - Resources/Vail.icns
+    settings:
+      base:
+        INFOPLIST_FILE: Resources/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: $(VAIL_BASE_ID)
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+  VailFirewall:
+    type: application
+    platform: macOS
+    sources:
+      - Vail
+      - Shared
+      - Resources/Icons
+      - Resources/Vail.icns
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(VAIL_BASE_ID).firewall
+        INFOPLIST_FILE: Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Resources/Firewall.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) SYSTEM_FILTER
+    dependencies:
+      - target: VailFilter
+        embed: true
+        link: false
+  VailFilter:
+    type: system-extension
+    platform: macOS
+    sources:
+      - path: Extension
+        excludes: [Info.plist, VailFilter.entitlements]
+      - Shared/FilterRules.swift
+    settings:
+      base:
+        INFOPLIST_FILE: Extension/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: $(VAIL_BASE_ID).firewall.filter
+        PRODUCT_NAME: $(PRODUCT_BUNDLE_IDENTIFIER)
+        PRODUCT_MODULE_NAME: VailFilterModule
+        CODE_SIGN_ENTITLEMENTS: Extension/VailFilter.entitlements
+        SKIP_INSTALL: YES
+schemes:
+  Vail:
+    build:
+      targets:
+        Vail: all
+  VailFirewall:
+    build:
+      targets:
+        VailFirewall: all
