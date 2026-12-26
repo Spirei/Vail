@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Resources/Icons/断网.png" width="100" alt="Vail 的橙色断开插头">
+  <img src="https://raw.githubusercontent.com/Spirei/Vail/refs/heads/main/Docs/vail.png" width="100" alt="Vail 的橙色断开插头">
 </p>
 
 <h1 align="center">Vail</h1>
@@ -13,11 +13,10 @@
 </p>
 
 <p align="center">
-  <img src="Docs/apps.png" width="48%" alt="浅色模式下的应用搜索、筛选与联网控制">
-  <img src="Docs/apps-dark.png" width="48%" alt="深色模式下，受限应用以橙红色标出">
+  <img src="https://raw.githubusercontent.com/Spirei/Vail/refs/heads/main/Docs/preview.png" width="100%" alt="Vail 应用列表，左侧为浅色，右侧为深色">
 </p>
 
-<p align="center"><sub>浅色与深色界面预览 · 图中使用模拟的联网状态</sub></p>
+<p align="center"><sub><a href="Docs/apps.png">浅色原图</a> · <a href="Docs/apps-dark.png">深色原图</a> · 图中使用模拟的联网状态</sub></p>
 
 ## 快速开始
 
@@ -67,13 +66,13 @@ Vail 会先切换键盘，成功后才请求输入法退出。受限实例就绪
 关闭主窗口后，点击屏幕顶部的**单色插头**，即可重新打开 Vail、查看「外观与使用说明」或退出。插头会随菜单栏背景切换深浅。
 
 <p align="center">
-  <img src="Docs/appearance.png" width="480" alt="外观面板中的五款应用图标与自定义强调色">
+  <img src="https://raw.githubusercontent.com/Spirei/Vail/refs/heads/main/Docs/appearance.png" width="480" alt="外观面板中的五款应用图标与自定义强调色">
 </p>
 
 - **应用图标**　点窗口左上角的图标或右上角的齿轮，可在琥珀、蜜橘、朱砂、断网和星云间切换。窗口和运行中的程序坞同步更新，访达保留默认的「断网」图标。
 - **强调色**　可跟随系统、选择预设或自定义。点小圆点打开系统调色板并从屏幕取色。单击编辑色号，双击复制，按 <kbd>⌘</kbd> <kbd>V</kbd> 整体替换，按 <kbd>Esc</kbd> 取消。界面会自动调整文字对比度，保留原始色号。
 
-[查看图标总览](Design/图标总览.png) · [透明底图标](Design/图标) · [设计提示词](Design/Prompt.txt)
+[外观面板原图](Docs/appearance.png) · [查看图标总览](Design/图标总览.png) · [透明底图标](Design/图标) · [设计提示词](Design/Prompt.txt)
 
 ## 限制范围
 

@@ -12,3 +12,4 @@ plutil -replace CFBundleIdentifier -string local.spire.vail.docs "$app/Contents/
 plutil -replace CFBundleExecutable -string VailDocs "$app/Contents/Info.plist"
 swiftc -whole-module-optimization -D VAIL_DOCS Tests/Documentation.swift Vail/*.swift Shared/*.swift -o "$app/Contents/MacOS/VailDocs"
 "$app/Contents/MacOS/VailDocs" "$PWD/Docs"
+cp Resources/Icons/断网.png Docs/vail.png
