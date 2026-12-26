@@ -20,6 +20,7 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
 @main
 struct VailApp: App {
     @NSApplicationDelegateAdaptor(AppLifecycle.self) private var lifecycle
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var store = AppStore()
     @AppStorage("icon") private var icon = IconStyle.offline
 
@@ -53,6 +54,23 @@ struct VailApp: App {
                 Button("Vail 使用说明") { store.showInfo = true }
             }
         }
+
+        MenuBarExtra("Vail", systemImage: "powerplug.fill") {
+            Button("打开 Vail") { showMainWindow() }
+            Button("外观与使用说明…") {
+                showMainWindow()
+                store.showInfo = true
+            }
+            Divider()
+            Button("退出 Vail") { NSApp.terminate(nil) }
+        }
+        .menuBarExtraStyle(.menu)
+    }
+
+    private func showMainWindow() {
+        NSApp.unhide(nil)
+        openWindow(id: "main")
+        NSApp.activate()
     }
 }
 
